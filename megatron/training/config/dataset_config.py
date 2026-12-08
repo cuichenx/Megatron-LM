@@ -418,6 +418,10 @@ class DataConfig:
             return dataset.has_cu_seqlens
         return dataset is not None and (self.is_sft() or bool(dataset.inter_document_masking))
 
+    def has_padding_mask(self) -> bool:
+        """Whether every collated batch carries a physical padding mask for TP broadcast."""
+        return isinstance(self.dataset, DatasetConfig) and self.dataset.has_padding_mask
+
     def use_per_sequence_balancing(self) -> bool:
         """``get_batch``'s formula: inter-document masking balances the context-parallel split per
         sequence, SFT does not. False for a loader-only section."""

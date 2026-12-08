@@ -2418,6 +2418,7 @@ def get_batch_on_this_tp_rank(
     pipeline_model_parallel_size: int = 1,
     is_pipeline_first_stage: bool = False,
     is_pipeline_last_stage: bool = False,
+    broadcast_padding_mask: bool = False,
 ):
     """Broadcast batch tensors from TP rank 0 to all other ranks in the TP group.
 
@@ -2458,6 +2459,8 @@ def get_batch_on_this_tp_rank(
         pipeline_model_parallel_size (int): Number of pipeline-parallel stages.
         is_pipeline_first_stage (bool): Whether this rank is on the first PP stage.
         is_pipeline_last_stage (bool): Whether this rank is on the last PP stage.
+        broadcast_padding_mask (bool): Whether the dataset emits a boolean padding mask
+            with shape [micro_batch_size, seq_length]. All TP ranks must agree.
 
     Returns:
         dict[str, torch.Tensor]: The batch dict with all tensors populated on
@@ -2493,6 +2496,10 @@ def get_batch_on_this_tp_rank(
             )
             _broadcast(dynamic_cp_seq_length)
 
+        if broadcast_padding_mask:
+            assert batch.get('padding_mask') is not None, 'Dataset must provide padding_mask'
+            _broadcast(batch['padding_mask'])
+
         if pipeline_model_parallel_size == 1 or mtp_on_this_rank:
             _broadcast(batch['tokens'])
             _broadcast(batch['labels'])
@@ -2501,8 +2508,8 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens or dynamic_cp:
                 _broadcast_cu_seqlens(batch['cu_seqlens'])
                 _broadcast(batch['max_seqlen'])
-                if cp_size > 1:
-                    _broadcast_cu_seqlens(batch['cu_seqlens_padded'])
+                # SP alignment can introduce padding even when CP=1.
+                _broadcast_cu_seqlens(batch.get('cu_seqlens_padded'))
             if create_attention_mask_in_dataloader:
                 _broadcast(batch['attention_mask'])
             if dynamic_cp:
@@ -2517,8 +2524,7 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens:
                 _broadcast_cu_seqlens(batch['cu_seqlens'])
                 _broadcast(batch['max_seqlen'])
-                if cp_size > 1:
-                    _broadcast_cu_seqlens(batch['cu_seqlens_padded'])
+                _broadcast_cu_seqlens(batch.get('cu_seqlens_padded'))
             if create_attention_mask_in_dataloader:
                 _broadcast(batch['attention_mask'])
 
@@ -2531,8 +2537,7 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens:
                 _broadcast_cu_seqlens(batch['cu_seqlens'])
                 _broadcast(batch['max_seqlen'])
-                if cp_size > 1:
-                    _broadcast_cu_seqlens(batch['cu_seqlens_padded'])
+                _broadcast_cu_seqlens(batch.get('cu_seqlens_padded'))
             if create_attention_mask_in_dataloader:
                 _broadcast(batch['attention_mask'])
 
@@ -2546,8 +2551,7 @@ def get_batch_on_this_tp_rank(
 
             _broadcast_cu_seqlens(batch['cu_seqlens'])
             _broadcast(batch['max_seqlen'])
-            if cp_size > 1:
-                _broadcast_cu_seqlens(batch['cu_seqlens_padded'])
+            _broadcast_cu_seqlens(batch.get('cu_seqlens_padded'))
 
     else:
         if dynamic_cp:
@@ -2568,6 +2572,11 @@ def get_batch_on_this_tp_rank(
         max_seqlen = None
         attention_mask = None
         local_cp_size = None
+        padding_mask = None
+
+        if broadcast_padding_mask:
+            padding_mask = torch.empty(shape, dtype=torch.bool, device=torch.cuda.current_device())
+            _broadcast(padding_mask)
 
         if has_cu_seqlens or dynamic_cp:
             max_seqlen = torch.empty(
@@ -2622,8 +2631,7 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens or dynamic_cp:
                 cu_seqlens = _broadcast_cu_seqlens()
                 _broadcast(max_seqlen)
-                if cp_size > 1:
-                    cu_seqlens_padded = _broadcast_cu_seqlens()
+                cu_seqlens_padded = _broadcast_cu_seqlens()
             if create_attention_mask_in_dataloader:
                 _broadcast(attention_mask)
             if dynamic_cp:
@@ -2638,8 +2646,7 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens:
                 cu_seqlens = _broadcast_cu_seqlens()
                 _broadcast(max_seqlen)
-                if cp_size > 1:
-                    cu_seqlens_padded = _broadcast_cu_seqlens()
+                cu_seqlens_padded = _broadcast_cu_seqlens()
             if create_attention_mask_in_dataloader:
                 _broadcast(attention_mask)
 
@@ -2652,8 +2659,7 @@ def get_batch_on_this_tp_rank(
             if has_cu_seqlens:
                 cu_seqlens = _broadcast_cu_seqlens()
                 _broadcast(max_seqlen)
-                if cp_size > 1:
-                    cu_seqlens_padded = _broadcast_cu_seqlens()
+                cu_seqlens_padded = _broadcast_cu_seqlens()
             if create_attention_mask_in_dataloader:
                 _broadcast(attention_mask)
 
@@ -2666,8 +2672,7 @@ def get_batch_on_this_tp_rank(
 
             cu_seqlens = _broadcast_cu_seqlens()
             _broadcast(max_seqlen)
-            if cp_size > 1:
-                cu_seqlens_padded = _broadcast_cu_seqlens()
+            cu_seqlens_padded = _broadcast_cu_seqlens()
 
         batch = {
             'tokens': tokens,
@@ -2681,6 +2686,8 @@ def get_batch_on_this_tp_rank(
             'local_cp_size': local_cp_size,
             'dynamic_cp_group': None,
         }
+        if broadcast_padding_mask:
+            batch['padding_mask'] = padding_mask
 
     return batch
 

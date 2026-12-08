@@ -241,6 +241,8 @@ class GPTSFTDatasetConfig(DatasetConfig):
     prompt-completion and Hugging Face chat defaults for compatibility.
     """
 
+    has_padding_mask = True
+
     seq_length: int
     dataset_root: str | Path | None = None
     per_split_data_source_manifest_path: str | Path | None = None

@@ -147,6 +147,54 @@ def test_masked_loss_preserves_token_count_and_gradients(run_config):
     torch.testing.assert_close(losses.grad, mask)
 
 
+def test_packed_sft_preserves_alignment_and_padding_on_all_tp_ranks(run_config):
+    from megatron.bridge.data.builders.gpt_sft import GPTSFTDatasetConfig
+    from megatron.bridge.data.packing.config import PackedSequenceSpecs
+
+    Utils.initialize_model_parallel(2, 1)
+    try:
+        groups = ProcessGroupCollection.use_mpu_process_groups()
+        run_config.model.transformer.tensor_model_parallel_size = 2
+        run_config.model.transformer.sequence_parallel = True
+        run_config.train.micro_batch_size = 1
+        run_config.data = DataConfig(
+            dataset=GPTSFTDatasetConfig(
+                seq_length=32,
+                dataset_root="/unused",
+                enable_offline_packing=True,
+                offline_packing_specs=PackedSequenceSpecs(
+                    packed_sequence_size=32, pad_seq_to_mult=8
+                ),
+            )
+        )
+        # Two logical five-token sequences occupy eight physical slots each,
+        # followed by padding to the fixed pack width. CP=1 must preserve both
+        # boundaries and the router mask on non-loader TP ranks too.
+        padding = torch.ones(1, 32, dtype=torch.bool)
+        padding[:, :5] = False
+        padding[:, 8:13] = False
+        physical = torch.tensor([[0, 8, 16, 32]], dtype=torch.int32)
+        sample = dict(
+            tokens=torch.arange(32).reshape(1, 32),
+            labels=torch.arange(1, 33).reshape(1, 32),
+            position_ids=torch.arange(32).reshape(1, 32),
+            loss_mask=(~padding).float(),
+            padding_mask=padding,
+            cu_seqlens=torch.tensor([[0, 5, 10, 10]], dtype=torch.int32),
+            cu_seqlens_padded=physical,
+            max_seqlen=torch.tensor([8], dtype=torch.int32),
+        )
+        actual = llm_step.get_batch(
+            iter([sample]) if groups.tp.rank() == 0 else None, vp_stage=None, pg_collection=groups
+        )
+        torch.testing.assert_close(actual.get_batch()["padding_mask"], padding.cuda())
+        torch.testing.assert_close(
+            actual.get_packed_seq_params().cu_seqlens_q_padded, physical.cuda().reshape(-1)
+        )
+    finally:
+        Utils.destroy_model_parallel()
+
+
 @pytest.mark.parametrize("pre_process,hybrid", [(True, False), (False, False), (False, True)])
 def test_forward_step_scatter_is_only_for_later_gpt_stages(
     run_config, monkeypatch, pre_process, hybrid

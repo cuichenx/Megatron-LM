@@ -33,6 +33,7 @@ class DatasetConfig(ABC):
     requires_drop_last = False
     is_sft = False
     has_cu_seqlens = False
+    has_padding_mask = False
     creates_attention_mask = False
     yields_unpacked_samples = False
 

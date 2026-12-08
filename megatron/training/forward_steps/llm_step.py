@@ -64,6 +64,7 @@ _BATCH_KEYS = (
     "local_cp_size",
     "loss_mask",
     "max_seqlen",
+    "padding_mask",
     "position_ids",
     "tokens",
 )
@@ -133,6 +134,7 @@ def get_batch(
         pipeline_model_parallel_size=pg_collection.pp.size(),
         is_pipeline_first_stage=is_first,
         is_pipeline_last_stage=is_last,
+        broadcast_padding_mask=cfg.data.has_padding_mask(),
     )
     batch = flatten_batch_for_packed_sequences(batch)
     # mRoPE positions are [3, batch, sequence], not [batch, sequence]. The model
