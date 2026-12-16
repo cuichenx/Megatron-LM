@@ -1110,7 +1110,8 @@ class TokenizerConfig:
     """Whether to use faster implementation of tokenizers (gigatoken)"""
 
     sft_tokenizer_prompt_format: str = "nemotron-h-aligned"
-    """SFT prompt format."""
+    """SFT prompt format. With HuggingFaceTokenizer, select deepseek-v4-chat or
+    deepseek-v4-thinking to use the native DeepSeek-V4 renderer for chat datasets."""
 
 @dataclass(kw_only=True)
 class MultiModalTokenizerConfig(TokenizerConfig):

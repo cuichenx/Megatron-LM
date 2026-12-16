@@ -47,6 +47,7 @@ _PIPELINE_CONTROLLED_CHAT_TEMPLATE_KWARGS = frozenset(
         "max_length",
         "padding",
         "return_assistant_tokens_mask",
+        "return_assistant_boundaries",
         "return_dict",
         "return_tensors",
         "tokenize",
@@ -654,6 +655,8 @@ def normalize_chat_conversation(
         if not isinstance(raw_turn, Mapping):
             raise ValueError("Chat conversation turns must be dictionaries.")
         turn = dict(raw_turn)
+        if turn.get("role") == "assistant" and turn.get("tool_calls"):
+            turn.setdefault("content", "")
         if "role" in turn and "content" in turn:
             if turn["content"] is None:
                 turn["content"] = ""
@@ -914,7 +917,14 @@ def tokenize_chat_example(
             **template_kwargs,
         }
         template = _get_chat_template(template_owner, tools=template_kwargs.get("tools"))
-        if template is not None and GENERATION_REGEX.search(template) is not None:
+        if _get_explicit_attribute(template_owner, "supports_assistant_boundaries") is True:
+            tokenize_kwargs["return_assistant_tokens_mask"] = (
+                loss_mode != "full" and boundary_config is None
+            )
+            tokenize_kwargs["return_assistant_boundaries"] = (
+                return_final_assistant_start or loss_mode == "last_turn"
+            )
+        elif template is not None and GENERATION_REGEX.search(template) is not None:
             tokenize_kwargs["return_assistant_tokens_mask"] = True
         if max_length is not None:
             tokenize_kwargs.update({"truncation": True, "max_length": max_length})
@@ -930,9 +940,17 @@ def tokenize_chat_example(
         )
 
     input_ids = torch.tensor(_chat_template_input_ids(tokenized_chat), dtype=torch.long)
+    # Reasoning can be stored separately from content. Only the native renderer
+    # knows the exact token boundary after history processing and truncation.
+    native_bounds = (selected_tokenize_kwargs or {}).get("return_assistant_boundaries") is True
     generation_assistant_start = None
     last_turn_start = None
-    if (
+    if native_bounds:
+        if return_final_assistant_start:
+            generation_assistant_start = tokenized_chat["final_assistant_start"]
+        if loss_mode == "last_turn":
+            last_turn_start = tokenized_chat["last_assistant_start"]
+    elif (
         return_final_assistant_start
         and selected_template_owner is not None
         and selected_tokenize_kwargs is not None
@@ -950,7 +968,8 @@ def tokenize_chat_example(
                 selected_template_owner, conversation, selected_tokenize_kwargs, input_ids.tolist()
             )
     if (
-        loss_mode == "last_turn"
+        not native_bounds
+        and loss_mode == "last_turn"
         and selected_template_owner is not None
         and selected_tokenize_kwargs is not None
     ):
@@ -1005,7 +1024,7 @@ def tokenize_chat_example(
             if returned_mask is None:
                 raise
             assistant_mask = returned_mask
-    if last_turn_start is not None:
+    if not native_bounds and last_turn_start is not None:
         positions = torch.arange(assistant_mask.numel(), device=assistant_mask.device)
         last_turn_positions = torch.nonzero(
             assistant_mask.to(dtype=torch.bool) & (positions >= last_turn_start), as_tuple=False
@@ -1022,7 +1041,8 @@ def tokenize_chat_example(
             )
             last_turn_start = int(torch.nonzero(span_starts, as_tuple=False).flatten()[-1].item())
     if (
-        generation_assistant_start == input_ids.numel()
+        not native_bounds
+        and generation_assistant_start == input_ids.numel()
         and conversation
         and conversation[-1].get("role") == "assistant"
         and "truncation" not in (selected_tokenize_kwargs or {})

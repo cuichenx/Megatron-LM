@@ -98,6 +98,19 @@ def _calculate_padded_vocab_size_cached(
 
 def build_tokenizer_and_pad_vocab_size(config: TokenizerConfig, make_vocab_size_divisible_by: int | None = None, tensor_model_parallel_size: int = 1):
     tokenizer = build_tokenizer(config)
+    prompt_format = config.sft_tokenizer_prompt_format
+    if config.tokenizer_type == "HuggingFaceTokenizer" and prompt_format in (
+        "deepseek-v4-chat",
+        "deepseek-v4-thinking",
+    ):
+        from megatron.bridge.models.deepseek.deepseek_v4.tokenizer import DeepSeekV4Tokenizer
+
+        if config.chat_template is not None or getattr(tokenizer, "chat_template", None):
+            raise ValueError("DeepSeek-V4 native rendering conflicts with an explicit chat_template.")
+        tokenizer = DeepSeekV4Tokenizer.from_megatron(
+            tokenizer,
+            thinking_mode="thinking" if prompt_format == "deepseek-v4-thinking" else "chat",
+        )
     
     if config.pad_vocab_size:
         if config.padded_vocab_size is None:

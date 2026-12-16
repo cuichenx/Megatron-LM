@@ -247,6 +247,9 @@ def _packing_fingerprint(
         packing_identity["max_single_sequence_length"] = (
             config.offline_packing_specs.max_single_sequence_length
         )
+    native_template = getattr(tokenizer, "packing_template_id", None)
+    if isinstance(native_template, str):
+        packing_identity["native_chat_template"] = native_template
     return hashlib.sha256(
         json.dumps(packing_identity, sort_keys=True, separators=(",", ":"), default=str).encode(
             "utf-8"
