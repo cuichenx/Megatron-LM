@@ -83,6 +83,22 @@ class DeepSeekV4Tokenizer:
         return self._hf(*args, **kwargs)
 
     @property
+    def pad_token(self) -> str | None:
+        return self._hf.pad_token
+
+    @pad_token.setter
+    def pad_token(self, value: str | None) -> None:
+        self._hf.pad_token = value
+
+    @property
+    def pad_token_id(self) -> int | None:
+        return self._hf.pad_token_id
+
+    @pad_token_id.setter
+    def pad_token_id(self, value: int | None) -> None:
+        self._hf.pad_token_id = value
+
+    @property
     def padding_side(self) -> str:
         return self._hf.padding_side
 

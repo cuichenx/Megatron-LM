@@ -87,13 +87,21 @@ def test_wrapper_fast_batch_padding_truncation_and_tensor_results(side):
     from tokenizers.models import BPE
     from transformers import PreTrainedTokenizerFast
 
+    from megatron.bridge.data.builders.direct_hf_sft import normalize_direct_hf_sft_processor
+
     vocab = {piece: i for i, piece in enumerate(["<pad>", "<unk>", *sorted(set("Shortlonger."))])}
     backend = Tokenizer(BPE(vocab=vocab, merges=[], unk_token="<unk>"))
     backend.add_special_tokens(
         [BOS_TOKEN, EOS_TOKEN, ASSISTANT_TOKEN, USER_TOKEN, THINKING_END_TOKEN]
     )
-    hf = PreTrainedTokenizerFast(tokenizer_object=backend, pad_token="<pad>", unk_token="<unk>")
+    hf = PreTrainedTokenizerFast(tokenizer_object=backend, eos_token=EOS_TOKEN, unk_token="<unk>")
     wrapper = DeepSeekV4Tokenizer(hf, thinking_mode="chat")
+    assert hf.pad_token_id is None
+    normalize_direct_hf_sft_processor(wrapper)
+    assert wrapper.pad_token_id == hf.pad_token_id == hf.eos_token_id
+    wrapper.pad_token_id = hf.convert_tokens_to_ids("<pad>")
+    assert hf.pad_token == "<pad>"
+    wrapper.pad_token = EOS_TOKEN
     wrapper.padding_side = wrapper.truncation_side = side
     restored = pickle.loads(pickle.dumps(wrapper))
     assert get_processor_tokenizer(restored) is restored
@@ -124,6 +132,7 @@ def test_wrapper_fast_batch_padding_truncation_and_tensor_results(side):
         assert batch["input_ids"][i, visible].tolist() == ids[keep]
         assert batch["assistant_masks"][i, visible].tolist() == row["assistant_masks"][keep]
         assert not batch["assistant_masks"][i, ~visible].any()
+        assert (batch["input_ids"][i, ~visible] == hf.eos_token_id).all()
         shift = limit - len(ids) if side == "left" else 0
         for key in ("final_assistant_start", "last_assistant_start"):
             assert batch[key][i].item() == max(0, min(limit, row[key] + shift))
